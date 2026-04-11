@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>AI 智能一條龍記帳 v2.1</title>
+    <title>AI 智能一條龍記帳 v2.2</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-gray-50 min-h-screen p-4 font-sans text-gray-900">
@@ -88,7 +88,7 @@
         function showToast(msg) {
             toast.innerText = msg;
             toast.classList.replace('opacity-0', 'opacity-100');
-            setTimeout(() => { toast.classList.replace('opacity-100', 'opacity-0'); }, 3000);
+            setTimeout(() => { toast.classList.replace('opacity-100', 'opacity-0'); }, 4000);
         }
 
         fileInput.addEventListener('change', async (e) => {
@@ -109,7 +109,7 @@
                     else if (h > MAX_SIDE) { w *= MAX_SIDE / h; h = MAX_SIDE; }
                     canvas.width = w; canvas.height = h;
                     canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-                    base64Img = canvas.toDataURL('image/jpeg', 0.6).split(',')[1];
+                    base64Img = canvas.toDataURL('image/jpeg', 0.5).split(',')[1];
                     
                     await runAI(base64Img);
                 };
@@ -120,12 +120,10 @@
 
         async function runAI(base64Data) {
             const currentYear = new Date().getFullYear();
-            const prompt = `你是一位專業會計。請分析這張收據影像並輸出 JSON。
-            
-            重要準則：
-            1. 參考年份：現在是 ${currentYear} 年。
-            2. 分類清單：自家飲食、日常消耗品、汽車相關、消閒娛樂、醫療保健、其他。
-            3. 格式要求：{"date": "YYYY-MM-DD", "store": "商店名稱", "category": "分類列表", "items": [], "total": 0, "discount": 0, "final": 0}`;
+            const prompt = `你是一位專業會計。分析收據影像並輸出 JSON。
+            現在是 ${currentYear} 年。若年份模糊請優先參考。
+            分類清單：自家飲食、日常消耗品、汽車相關、消閒娛樂、醫療保健、其他。
+            格式要求：{"date": "YYYY-MM-DD", "store": "商店名稱", "category": "分類列表", "items": [], "total": 0, "discount": 0, "final": 0}`;
 
             try {
                 const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
@@ -142,11 +140,15 @@
                 });
 
                 if (!response.ok) {
-                    throw new Error(`HTTP Error: ${response.status}`);
+                    const errData = await response.json().catch(() => ({}));
+                    const errMsg = errData.error?.message || response.statusText;
+                    throw new Error(`Code ${response.status}: ${errMsg}`);
                 }
 
                 const result = await response.json();
-                if (!result.candidates || !result.candidates[0]) throw new Error("AI 未回傳結果");
+                if (!result.candidates?.[0]?.content?.parts?.[0]?.text) {
+                    throw new Error("AI 未能產出有效結果，請確保圖片清晰。");
+                }
 
                 const text = result.candidates[0].content.parts[0].text;
                 const cleanJson = text.replace(/```json|```/g, "").trim();
@@ -154,8 +156,8 @@
                 
                 displayResult(currentData);
             } catch (err) {
-                console.error("AI 詳細錯誤:", err);
-                showToast("❌ 辨識失敗，請檢查 API Key 或網路");
+                console.error("DEBUG:", err);
+                showToast(`❌ 失敗: ${err.message}`);
                 statusArea.classList.add('hidden');
             }
         }
@@ -172,21 +174,19 @@
             const itemContainer = document.getElementById('resItems');
             if (data.items && data.items.length > 0) {
                 itemContainer.innerHTML = data.items.map(i => `
-                    <div class="flex justify-between items-start border-b border-gray-100 pb-1 mb-1 last:border-0">
-                        <div class="flex-1 mr-2">
-                            <div class="font-medium text-gray-800 text-sm">${i.tags || i.name}</div>
-                        </div>
-                        <div class="text-indigo-500 font-mono text-sm">£${i.price}</div>
+                    <div class="flex justify-between items-start border-b border-gray-100 pb-1 mb-1 last:border-0 text-sm">
+                        <div class="flex-1 mr-2 text-gray-800 font-medium">${i.tags || i.name}</div>
+                        <div class="text-indigo-500 font-mono">£${i.price}</div>
                     </div>
                 `).join("");
             } else {
-                itemContainer.innerHTML = "<div class='text-gray-400'>無細項數據</div>";
+                itemContainer.innerHTML = "<div class='text-gray-400 italic text-center'>未能獲取細項數據</div>";
             }
         }
 
         document.getElementById('saveBtn').addEventListener('click', async () => {
             if (!GAS_URL || GAS_URL.includes("YOUR_GAS")) {
-                return showToast("⚠️ 請先設定正確的 GAS_URL！");
+                return showToast("⚠️ 請檢查 GAS URL 設定！");
             }
             
             const updatedData = {
@@ -201,10 +201,9 @@
             const btn = document.getElementById('saveBtn');
             const btnText = document.getElementById('saveBtnText');
             btn.disabled = true;
-            btnText.innerText = "存檔中...";
+            btnText.innerText = "正在傳送至 Google...";
 
             try {
-                // 使用 no-cors 模式確保在 GitHub 環境下請求能成功發出給 Google Apps Script
                 await fetch(GAS_URL.trim(), {
                     method: 'POST',
                     mode: 'no-cors',
@@ -212,10 +211,10 @@
                     body: JSON.stringify(updatedData)
                 });
                 
-                showToast("✅ 指令已發出（同步需時）");
+                showToast("✅ 已指令雲端處理（請檢查 Sheet）");
                 setTimeout(() => location.reload(), 2000);
             } catch (e) {
-                showToast("❌ 存檔通訊失敗");
+                showToast("❌ 雲端通訊失敗");
                 btn.disabled = false;
                 btnText.innerText = "確認並存入雲端";
             }
